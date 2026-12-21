@@ -138,6 +138,38 @@ else
   ok "token not in log, git config or remote"
 fi
 
+# 9. integration settings from .storage/core.config_entries
+make_config
+cat > "$T/cfg/.storage/core.config_entries" <<'EOF'
+{"version":1,"data":{"entries":[
+ {"entry_id":"AL1","domain":"adaptive_lighting","title":"Kitchen / Entry / Bathroom",
+  "data":{"name":"Kitchen / Entry / Bathroom"},
+  "options":{"sleep_brightness":5,"take_over_control":true,"lights":["light.kitchen_top_lamp"],"api_key":"should-be-redacted-1"}},
+ {"entry_id":"AL2","domain":"adaptive_lighting","title":"Work Station Lamp","data":{},"options":{"max_brightness":80}},
+ {"entry_id":"TG1","domain":"telegram_bot","title":"Bot","data":{"api_key":"TELEGRAM_SHOULD_NOT_APPEAR"},"options":{}},
+ {"entry_id":"X1","domain":"adaptive_light","title":"Kitchen Zone","data":{"nested":{"auth_token":"nested-should-be-redacted"}},"options":{"timeout":60}}
+]}}
+EOF
+opts true "$DEFAULT_INC"
+jq '. + {config_entries:["adaptive_lighting","adaptive_light"]}' "$T/options.json" > "$T/o2" && mv "$T/o2" "$T/options.json"
+if run && grep -q 'dry run finished' "$T/out"; then ok "config entries dry run passes"; else bad "config entries dry run passes" "$T/out"; fi
+listed="$(sed -n '/would be exported/,/dry run finished/p' "$T/out")"
+for want in config_entries/adaptive_lighting/kitchen_entry_bathroom.json config_entries/adaptive_lighting/work_station_lamp.json config_entries/adaptive_light/kitchen_zone.json; do
+  echo "$listed" | grep -q "  $want$" && ok "exports $want" || bad "exports $want" "$T/out"
+done
+echo "$listed" | grep -q telegram && bad "other integrations not exported" "$T/out" || ok "other integrations not exported"
+f="$T/data/stage/config_entries/adaptive_lighting/kitchen_entry_bathroom.json"
+[ "$(jq -r .options.sleep_brightness "$f")" = "5" ] && ok "AL options kept" || bad "AL options kept"
+[ "$(jq -r .options.api_key "$f")" = "REDACTED" ] && ok "credential-like key redacted" || bad "credential-like key redacted"
+[ "$(jq -r .data.nested.auth_token "$T/data/stage/config_entries/adaptive_light/kitchen_zone.json")" = "REDACTED" ] && ok "nested credential redacted" || bad "nested credential redacted"
+grep -rq 'TELEGRAM_SHOULD_NOT_APPEAR\|should-be-redacted' "$T/data/stage" && bad "no secret text in stage" || ok "no secret text in stage"
+# bad domain name
+jq '.config_entries=["../x"]' "$T/options.json" > "$T/o2" && mv "$T/o2" "$T/options.json"
+if ! run && grep -q 'config_entries: domain names' "$T/out"; then ok "rejects bad domain"; else bad "rejects bad domain" "$T/out"; fi
+# option missing entirely (older installs) must still work
+jq 'del(.config_entries)' "$T/options.json" > "$T/o2" && mv "$T/o2" "$T/options.json"
+if run && ! grep -q config_entries "$T/out"; then ok "works without config_entries option"; else bad "works without config_entries option" "$T/out"; fi
+
 echo
 echo "passed: $PASS, failed: $FAILN"
 [ "$FAILN" -eq 0 ]
