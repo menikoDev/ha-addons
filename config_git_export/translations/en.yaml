@@ -1,0 +1,25 @@
+configuration:
+  repository_url:
+    name: Repository URL
+    description: HTTPS address of the repository, without any login in it.
+  username:
+    name: Username
+    description: Any non-empty name works with a GitHub fine-grained token.
+  token:
+    name: Access token
+    description: GitHub fine-grained token for this one repository, with Contents read and write only.
+  branch:
+    name: Branch
+  author_name:
+    name: Commit author name
+  author_email:
+    name: Commit author email
+  interval_minutes:
+    name: Interval (minutes)
+    description: How often to export. 0 exports once at start and stops.
+  dry_run:
+    name: Dry run
+    description: Only list the files that would be exported. Nothing is pushed.
+  include:
+    name: Files and folders to export
+    description: Names relative to the config folder. Secrets, .storage, databases, backups, Zigbee2MQTT and similar are never exported, even if listed.
