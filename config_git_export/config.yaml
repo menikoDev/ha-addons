@@ -1,5 +1,5 @@
 name: Config Git Export
-version: "0.1.0"
+version: "0.1.1"
 slug: config_git_export
 description: >-
   Pushes an allowlist of Home Assistant config files (automations, scripts,
@@ -9,7 +9,7 @@ url: https://github.com/menikoDev/ha-addons
 arch:
   - aarch64
   - amd64
-init: false
+init: true
 startup: application
 boot: auto
 # Read-only access to the HA config folder, nothing else:
