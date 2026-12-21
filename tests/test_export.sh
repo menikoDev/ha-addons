@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Local tests for export.sh. Uses a fake HA config, a fake gitleaks and a
+# local bare repository. Needs only bash, git and jq.
+set -uo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+EXPORT="$HERE/../config_git_export/export.sh"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+PASS=0; FAILN=0
+ok()  { PASS=$((PASS+1)); printf 'ok   %s\n' "$1"; }
+bad() { FAILN=$((FAILN+1)); printf 'FAIL %s\n' "$1"; [ -n "${2:-}" ] && sed 's/^/     | /' "$2"; }
+
+SECRET_VALUE="Sup3rS3cretPassw0rd"
+
+# --- fake gitleaks: flags GitHub-style tokens and private keys
+mkdir -p "$T/bin"
+cat > "$T/bin/gitleaks" <<'EOF'
+#!/usr/bin/env bash
+[ "${2:-}" = "--help" ] && exit 0
+dir="${@: -1}"
+if grep -rEq 'ghp_[A-Za-z0-9]{36}|BEGIN [A-Z ]*PRIVATE KEY' "$dir"; then
+  echo "Finding: REDACTED"; exit 1
+fi
+exit 0
+EOF
+cat > "$T/bin/gitleaks-broken" <<'EOF'
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$T/bin/gitleaks" "$T/bin/gitleaks-broken"
+
+make_config() {
+  rm -rf "$T/cfg"; mkdir -p "$T/cfg"
+  local c="$T/cfg"
+  printf 'homeassistant:\n  name: Home\nhttp:\n  api_password: !secret http_pw\n' > "$c/configuration.yaml"
+  printf -- '- id: "1"\n  alias: Test\n  actions: []\n' > "$c/automations.yaml"
+  printf 'hello:\n  sequence: []\n' > "$c/scripts.yaml"
+  printf '[]\n' > "$c/scenes.yaml"
+  printf 'http_pw: "%s"\nshort: abc\nflag: true\n' "$SECRET_VALUE" > "$c/secrets.yaml"
+  mkdir -p "$c/.storage" "$c/zigbee2mqtt" "$c/backups" "$c/blueprints/automation/x" "$c/custom_components/foo"
+  echo '{"token":"x"}' > "$c/.storage/auth"
+  echo 'network_key: [1,2,3]' > "$c/zigbee2mqtt/configuration.yaml"
+  echo 'tar' > "$c/backups/b.tar"
+  echo 'blueprint: {}' > "$c/blueprints/automation/x/bp.yaml"
+  echo 'binary' > "$c/blueprints/automation/x/image.png"
+  echo 'hidden: 1' > "$c/blueprints/automation/x/.hidden.yaml"
+  echo 'x' > "$c/home-assistant_v2.db"
+  head -c 1200000 /dev/zero | tr '\0' 'a' > "$c/blueprints/automation/x/big.yaml"
+  ln -s "$c/secrets.yaml" "$c/blueprints/automation/x/link.yaml"
+  echo 'foo: 1' > "$c/custom_components/foo/x.yaml"
+}
+
+opts() { # $1 dry_run, $2 include json, $3 url
+  jq -n --argjson dry "$1" --argjson inc "$2" --arg url "${3:-https://example.invalid/repo.git}" \
+    '{repository_url:$url, username:"git", token:"tok_SHOULD_NOT_LEAK_123", branch:"main",
+      author_name:"Test", author_email:"t@localhost", interval_minutes:0, dry_run:$dry, include:$inc}' \
+    > "$T/options.json"
+}
+DEFAULT_INC='["configuration.yaml","automations.yaml","scripts.yaml","scenes.yaml","blueprints","templates"]'
+
+run() { # extra env as args
+  rm -rf "$T/data"; mkdir -p "$T/data"
+  env OPTIONS_FILE="$T/options.json" CONFIG_DIR="$T/cfg" DATA_DIR="$T/data" \
+      GITLEAKS_BIN="$T/bin/gitleaks" "$@" bash "$EXPORT" > "$T/out" 2>&1
+}
+run_keep() { # same, but keeps DATA_DIR (repo) between runs
+  mkdir -p "$T/data"
+  env OPTIONS_FILE="$T/options.json" CONFIG_DIR="$T/cfg" DATA_DIR="$T/data" \
+      GITLEAKS_BIN="$T/bin/gitleaks" "$@" bash "$EXPORT" > "$T/out" 2>&1
+}
+checksum() { (cd "$T/cfg" && find . -type f -exec shasum {} + | sort | shasum); }
+
+# 1. clean dry run
+make_config; BEFORE="$(checksum)"; opts true "$DEFAULT_INC"
+if run && grep -q 'dry run finished' "$T/out"; then ok "clean dry run passes"; else bad "clean dry run passes" "$T/out"; fi
+listed="$(sed -n '/would be exported/,/dry run finished/p' "$T/out")"
+for want in configuration.yaml automations.yaml scripts.yaml scenes.yaml blueprints/automation/x/bp.yaml; do
+  echo "$listed" | grep -q "  $want$" && ok "exports $want" || bad "exports $want" "$T/out"
+done
+for never in secrets.yaml .storage zigbee2mqtt backups image.png .hidden big.yaml link.yaml .db custom_components; do
+  echo "$listed" | grep -q -- "$never" && bad "never exports $never" "$T/out" || ok "never exports $never"
+done
+[ "$(checksum)" = "$BEFORE" ] && ok "config folder unchanged" || bad "config folder unchanged"
+
+# 2. secret value copied into an automation
+make_config; opts true "$DEFAULT_INC"
+printf -- '- id: "2"\n  alias: Leak\n  password: %s\n' "$SECRET_VALUE" >> "$T/cfg/automations.yaml"
+if ! run && grep -q "secret 'http_pw' found in automations.yaml" "$T/out"; then ok "secrets.yaml value blocks export"; else bad "secrets.yaml value blocks export" "$T/out"; fi
+grep -q "$SECRET_VALUE" "$T/out" && bad "secret value never printed" "$T/out" || ok "secret value never printed"
+
+# 3. token-looking string found by gitleaks
+make_config; opts true "$DEFAULT_INC"
+printf 'leak:\n  token: ghp_%s\n' "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" >> "$T/cfg/scripts.yaml"
+if ! run && grep -q 'gitleaks found possible secrets' "$T/out"; then ok "gitleaks finding blocks export"; else bad "gitleaks finding blocks export" "$T/out"; fi
+
+# 4. gitleaks that finds nothing fails its self-test
+make_config; opts true "$DEFAULT_INC"
+if ! run GITLEAKS_BIN="$T/bin/gitleaks-broken" && grep -q 'self-test failed' "$T/out"; then ok "broken gitleaks stops the run"; else bad "broken gitleaks stops the run" "$T/out"; fi
+
+# 5. gitleaks missing
+if ! run GITLEAKS_BIN="/nonexistent/gitleaks" && grep -q 'gitleaks not found' "$T/out"; then ok "missing gitleaks stops the run"; else bad "missing gitleaks stops the run" "$T/out"; fi
+
+# 6. bad include entries
+for inc in '../etc' '/etc/passwd' 'secrets.yaml' '.storage' '*.yaml' 'zigbee2mqtt' 'backups' 'home-assistant_v2.db'; do
+  opts true "[\"automations.yaml\",\"$inc\"]"
+  if ! run && grep -q 'include entry' "$T/out"; then ok "rejects include '$inc'"; else bad "rejects include '$inc'" "$T/out"; fi
+done
+
+# 7. URL with credentials
+opts false "$DEFAULT_INC" "https://user:pw@github.com/x/y.git"
+if ! run && grep -q 'must not contain credentials' "$T/out"; then ok "rejects URL with login"; else bad "rejects URL with login" "$T/out"; fi
+opts false "$DEFAULT_INC" "http://github.com/x/y.git"
+if ! run && grep -q 'must start with https' "$T/out"; then ok "rejects plain http"; else bad "rejects plain http" "$T/out"; fi
+
+# 8. real push to a local bare repository
+git init -q --bare -b main "$T/remote.git"
+make_config; opts false "$DEFAULT_INC" "file://$T/remote.git"
+rm -rf "$T/data"
+if run_keep ALLOW_FILE_URL=1 && grep -q 'pushed to main' "$T/out"; then ok "first push"; else bad "first push" "$T/out"; fi
+files="$(git --git-dir="$T/remote.git" ls-tree -r --name-only main | tr '\n' ' ')"
+[ "$files" = "automations.yaml blueprints/automation/x/bp.yaml configuration.yaml scenes.yaml scripts.yaml " ] \
+  && ok "remote has exactly the allowlist" || bad "remote has exactly the allowlist ($files)"
+if run_keep ALLOW_FILE_URL=1 && grep -q 'no changes' "$T/out"; then ok "second run: no changes"; else bad "second run: no changes" "$T/out"; fi
+printf -- '- id: "3"\n  alias: New\n  actions: []\n' >> "$T/cfg/automations.yaml"
+rm "$T/cfg/scenes.yaml"
+if run_keep ALLOW_FILE_URL=1 && grep -q 'pushed to main' "$T/out"; then ok "change is pushed"; else bad "change is pushed" "$T/out"; fi
+n="$(git --git-dir="$T/remote.git" rev-list --count main)"
+[ "$n" = "2" ] && ok "history appended (2 commits)" || bad "history appended ($n commits)"
+git --git-dir="$T/remote.git" ls-tree -r --name-only main | grep -q scenes.yaml && bad "deleted file removed" || ok "deleted file removed"
+# Fresh data dir must still work against existing remote history.
+rm -rf "$T/data"; printf '# c\n' >> "$T/cfg/scripts.yaml"
+if run_keep ALLOW_FILE_URL=1 && grep -q 'pushed to main' "$T/out"; then ok "push after data reset"; else bad "push after data reset" "$T/out"; fi
+n="$(git --git-dir="$T/remote.git" rev-list --count main)"
+[ "$n" = "3" ] && ok "history kept after data reset (3 commits)" || bad "history kept after data reset ($n commits)"
+if grep -rq 'tok_SHOULD_NOT_LEAK_123' "$T/out" "$T/data/repo/.git/config" "$T/remote.git" 2>/dev/null; then
+  bad "token not in log, git config or remote"
+else
+  ok "token not in log, git config or remote"
+fi
+
+echo
+echo "passed: $PASS, failed: $FAILN"
+[ "$FAILN" -eq 0 ]
