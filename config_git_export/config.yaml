@@ -1,0 +1,52 @@
+name: Config Git Export
+version: "0.1.0"
+slug: config_git_export
+description: >-
+  Pushes an allowlist of Home Assistant config files (automations, scripts,
+  scenes) to a git repository. Reads the config read-only and stops if
+  anything looks like a secret.
+url: https://github.com/menikoDev/ha-addons
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+# Read-only access to the HA config folder, nothing else:
+# no Supervisor API, no Home Assistant API, no host network, no ports.
+map:
+  - type: homeassistant_config
+    read_only: true
+options:
+  repository_url: "https://github.com/menikoDev/home-assistant-config.git"
+  username: "git"
+  token: ""
+  branch: main
+  author_name: HA Config Export
+  author_email: ha-config-export@localhost
+  interval_minutes: 60
+  dry_run: true
+  include:
+    - configuration.yaml
+    - automations.yaml
+    - scripts.yaml
+    - scenes.yaml
+    - customize.yaml
+    - groups.yaml
+    - templates
+    - template
+    - packages
+    - blueprints
+    - custom_templates
+    - themes
+schema:
+  repository_url: "match(^https://[^@\\s]+$)"
+  username: str
+  token: password
+  branch: "match(^[A-Za-z0-9._/-]+$)"
+  author_name: str
+  author_email: str
+  interval_minutes: int(0,1440)
+  dry_run: bool
+  include:
+    - str
