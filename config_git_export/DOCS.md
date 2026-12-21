@@ -15,6 +15,18 @@ repository, so the configuration can be read and reviewed on GitHub.
   databases, logs, backups, `zigbee2mqtt`, `esphome`, `custom_components`,
   `deps`, `tts`, keys and certificates, archives.
 
+## Integration settings
+
+Settings made in the UI (for example Adaptive Lighting) live in
+`.storage/core.config_entries`, which also holds tokens of other
+integrations, so that file is never exported as is. Instead, for each
+domain in `config_entries` the add-on writes
+`config_entries/<domain>/<title>.json` with only `domain`, `title`,
+`entry_id`, `data` and `options`. Any key whose name contains `pass`,
+`token`, `secret`, `key`, `auth`, `cred`, `cookie`, `session`, `pin`,
+`otp` or `private` gets the value `REDACTED`. These files then go through
+the same secret checks as everything else.
+
 ## Secret checks (every run, before anything is pushed)
 
 1. Every value from `secrets.yaml` (6 characters or longer) is searched for
@@ -48,3 +60,4 @@ exported and no network is used. Check the list, then set
 | `interval_minutes` | `60` | how often; `0` = once at start |
 | `dry_run` | `true` | list files only |
 | `include` | see config | files and folders to export |
+| `config_entries` | `adaptive_lighting`, `adaptive_light` | integration domains whose settings are exported |

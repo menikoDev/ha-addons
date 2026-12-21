@@ -105,6 +105,36 @@ while IFS= read -r inc; do
   fi
 done < "$INCLUDES_FILE"
 
+# --- 3b. Settings of chosen integrations from .storage/core.config_entries.
+# Only entries whose domain is listed in config_entries; only domain, title,
+# data and options; any key that looks like a credential is replaced.
+CE_FILE="$CONFIG_DIR/.storage/core.config_entries"
+CE_DOMAINS="$(jq -c '[.config_entries[]?]' "$OPTIONS_FILE")"
+if [ "$CE_DOMAINS" != "[]" ]; then
+  printf '%s' "$CE_DOMAINS" | jq -e 'all(.[]; test("^[a-z0-9_]+$"))' >/dev/null \
+    || fail "config_entries: domain names may contain only a-z, 0-9 and _"
+  if [ -f "$CE_FILE" ]; then
+    while IFS= read -r entry; do
+      domain="$(printf '%s' "$entry" | jq -r .domain)"
+      name="$(printf '%s' "$entry" | jq -r '.title // .entry_id' | tr 'A-Z' 'a-z' | sed -e 's/[^a-z0-9]\{1,\}/_/g' -e 's/^_//' -e 's/_$//')"
+      [ -n "$name" ] || name="entry"
+      out="$STAGE/config_entries/$domain/$name.json"
+      [ -e "$out" ] && out="$STAGE/config_entries/$domain/${name}_$(printf '%s' "$entry" | jq -r .entry_id | tr -dc 'A-Za-z0-9').json"
+      mkdir -p "$(dirname "$out")"
+      printf '%s' "$entry" | jq -S . > "$out"
+      COUNT=$((COUNT + 1))
+    done < <(jq -c --argjson d "$CE_DOMAINS" '
+      def redact: walk(if type == "object" then with_entries(
+        if (.key | test("pass|token|secret|key|auth|cred|cookie|session|pin|otp|private"; "i"))
+        then .value = "REDACTED" else . end) else . end);
+      .data.entries[]? | select(.domain as $x | $d | index($x))
+      | {domain, title, entry_id, data: (.data // {} | redact), options: (.options // {} | redact)}
+      ' "$CE_FILE" | jq -cS .)
+  else
+    log "not found, skipped: .storage/core.config_entries"
+  fi
+fi
+
 [ "$COUNT" -gt 0 ] || fail "nothing to export"
 log "staged $COUNT files"
 

@@ -1,5 +1,5 @@
 name: Config Git Export
-version: "0.1.1"
+version: "0.2.0"
 slug: config_git_export
 description: >-
   Pushes an allowlist of Home Assistant config files (automations, scripts,
@@ -39,6 +39,9 @@ options:
     - blueprints
     - custom_templates
     - themes
+  config_entries:
+    - adaptive_lighting
+    - adaptive_light
 schema:
   repository_url: "match(^https://[^@\\s]+$)"
   username: str
@@ -50,3 +53,5 @@ schema:
   dry_run: bool
   include:
     - str
+  config_entries:
+    - "match(^[a-z0-9_]+$)"

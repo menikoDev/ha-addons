@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.0
+
+- Export settings of chosen integrations (default: Adaptive Lighting)
+  from `.storage/core.config_entries`, credentials redacted.
+
 ## 0.1.1
 
 - Fix build: use plain `alpine:3.21` instead of a base image the
