@@ -23,3 +23,6 @@ configuration:
   include:
     name: Files and folders to export
     description: Names relative to the config folder. Secrets, .storage, databases, backups, Zigbee2MQTT and similar are never exported, even if listed.
+  config_entries:
+    name: Integration settings to export
+    description: Integration domains whose settings are exported from .storage/core.config_entries, with anything that looks like a credential replaced by REDACTED.
