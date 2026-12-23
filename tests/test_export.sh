@@ -170,6 +170,34 @@ if ! run && grep -q 'config_entries: domain names' "$T/out"; then ok "rejects ba
 jq 'del(.config_entries)' "$T/options.json" > "$T/o2" && mv "$T/o2" "$T/options.json"
 if run && ! grep -q config_entries "$T/out"; then ok "works without config_entries option"; else bad "works without config_entries option" "$T/out"; fi
 
+# 10. own cards from www
+make_config; mkdir -p "$T/cfg/www/community/x"
+echo 'const a = 1;' > "$T/cfg/www/my-card.js"; echo 'x' > "$T/cfg/www/photo.jpg"; echo 'x' > "$T/cfg/www/community/x/x.js"; echo 'x' > "$T/cfg/blueprints/automation/x/a.js"
+opts true '["automations.yaml","blueprints","www"]'
+if run; then ok "www dry run passes"; else bad "www dry run passes" "$T/out"; fi
+grep -q '  www/my-card.js$' "$T/out" && ok "exports own card" || bad "exports own card" "$T/out"
+grep -q 'community\|photo.jpg\|a.js' "$T/out" && bad "no HACS cards, pictures or other js" "$T/out" || ok "no HACS cards, pictures or other js"
+printf 'const t = "%s";\n' "$SECRET_VALUE" >> "$T/cfg/www/my-card.js"
+if ! run && grep -q "found in www/my-card.js" "$T/out"; then ok "secret in a card blocks export"; else bad "secret in a card blocks export" "$T/out"; fi
+
+# 11. dashboards and helpers from .storage
+make_config; S="$T/cfg/.storage"
+echo '{"version":1,"key":"lovelace.home_3d","data":{"config":{"title":"Home 3D","views":[{"card":{"access_token":"dash-should-be-redacted"}}]}}}' > "$S/lovelace.home_3d"
+echo '{"data":{"items":[{"url_path":"home-3d"}]}}' > "$S/lovelace_dashboards"
+echo '{"data":{"items":[{"url":"/local/home-3d.js?v=1"}]}}' > "$S/lovelace_resources"
+echo '{"data":{"items":[{"id":"mood","options":["Normal"]}]}}' > "$S/input_select"
+echo '{"data":{"items":[{"person":"PERSON_NOT_EXPORTED"}]}}' > "$S/person"
+opts true "$DEFAULT_INC"; jq '. + {dashboards:true, helpers:true}' "$T/options.json" > "$T/o2" && mv "$T/o2" "$T/options.json"
+if run; then ok "dashboards dry run passes"; else bad "dashboards dry run passes" "$T/out"; fi
+for want in dashboards/_list.json dashboards/_resources.json dashboards/home_3d.json helpers/input_select.json; do
+  grep -q "  $want$" "$T/out" && ok "exports $want" || bad "exports $want" "$T/out"
+done
+[ "$(jq -r .config.title "$T/data/stage/dashboards/home_3d.json")" = "Home 3D" ] && ok "dashboard kept" || bad "dashboard kept"
+grep -rq 'dash-should-be-redacted\|PERSON_NOT_EXPORTED' "$T/data/stage" && bad "only chosen .storage files, redacted" || ok "only chosen .storage files, redacted"
+[ -e "$T/data/stage/.storage" ] && bad "no .storage folder in the export" || ok "no .storage folder in the export"
+jq '.dashboards=false | .helpers=false' "$T/options.json" > "$T/o2" && mv "$T/o2" "$T/options.json"
+if run && ! grep -q '  dashboards/\|  helpers/' "$T/out"; then ok "both can be turned off"; else bad "both can be turned off" "$T/out"; fi
+
 echo
 echo "passed: $PASS, failed: $FAILN"
 [ "$FAILN" -eq 0 ]
