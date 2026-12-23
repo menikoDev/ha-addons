@@ -43,7 +43,7 @@ is_denied() {
   case "/$p/" in
     */.storage/*|*/.cloud/*|*/.git/*|*/.ssh/*|*/backups/*|*/backup/*|\
     */zigbee2mqtt/*|*/esphome/*|*/deps/*|*/tts/*|*/custom_components/*|\
-    */node-red/*|*/.cache/*) return 0 ;;
+    */node-red/*|*/.cache/*|*/www/community/*) return 0 ;;
   esac
   case "$base" in
     secrets.yaml|secrets.yml|.HA_VERSION|known_devices.yaml|\
@@ -57,6 +57,7 @@ is_denied() {
 is_allowed_ext() {
   case "$1" in
     *.yaml|*.yml|*.jinja|*.jinja2|*.j2|*.md) return 0 ;;
+    www/*.js|www/*.css) return 0 ;; # own dashboard cards; www/community is from HACS
   esac
   return 1
 }
@@ -105,6 +106,11 @@ while IFS= read -r inc; do
   fi
 done < "$INCLUDES_FILE"
 
+# Any key that looks like a credential gets the value REDACTED.
+REDACT='def redact: walk(if type == "object" then with_entries(
+  if (.key | test("pass|token|secret|key|auth|cred|cookie|session|pin|otp|private"; "i"))
+  then .value = "REDACTED" else . end) else . end);'
+
 # --- 3b. Settings of chosen integrations from .storage/core.config_entries.
 # Only entries whose domain is listed in config_entries; only domain, title,
 # data and options; any key that looks like a credential is replaced.
@@ -123,16 +129,39 @@ if [ "$CE_DOMAINS" != "[]" ]; then
       mkdir -p "$(dirname "$out")"
       printf '%s' "$entry" | jq -S . > "$out"
       COUNT=$((COUNT + 1))
-    done < <(jq -c --argjson d "$CE_DOMAINS" '
-      def redact: walk(if type == "object" then with_entries(
-        if (.key | test("pass|token|secret|key|auth|cred|cookie|session|pin|otp|private"; "i"))
-        then .value = "REDACTED" else . end) else . end);
+    done < <(jq -c --argjson d "$CE_DOMAINS" "$REDACT"'
       .data.entries[]? | select(.domain as $x | $d | index($x))
       | {domain, title, entry_id, data: (.data // {} | redact), options: (.options // {} | redact)}
       ' "$CE_FILE" | jq -cS .)
   else
     log "not found, skipped: .storage/core.config_entries"
   fi
+fi
+
+# --- 3c. Dashboards and helpers made in the UI. They live in .storage next to
+# tokens, so only these exact files are read, and only their "data" part.
+storage_one() { # $1 name in .storage, $2 file in the export
+  local src="$CONFIG_DIR/.storage/$1" out="$STAGE/$2"
+  [ -f "$src" ] && [ ! -L "$src" ] || return 0
+  if [ "$(wc -c < "$src" | tr -d ' ')" -gt "$MAX_FILE_BYTES" ]; then log "skip, larger than 1 MB: .storage/$1"; return 0; fi
+  mkdir -p "$(dirname "$out")"
+  jq -S "$REDACT"' .data | redact' "$src" > "$out" || fail "cannot read .storage/$1"
+  COUNT=$((COUNT + 1))
+}
+if [ "$(opt .dashboards)" = "true" ]; then
+  storage_one lovelace_dashboards dashboards/_list.json
+  storage_one lovelace_resources dashboards/_resources.json
+  storage_one lovelace dashboards/default.json
+  while IFS= read -r f; do
+    name="${f##*/lovelace.}"
+    case "$name" in *[!A-Za-z0-9_-]*) log "skip, odd name: .storage/lovelace.$name"; continue ;; esac
+    storage_one "lovelace.$name" "dashboards/$name.json"
+  done < <(find "$CONFIG_DIR/.storage" -maxdepth 1 -type f -name 'lovelace.*' 2>/dev/null | LC_ALL=C sort)
+fi
+if [ "$(opt .helpers)" = "true" ]; then
+  for h in counter input_boolean input_button input_datetime input_number input_select input_text schedule timer; do
+    storage_one "$h" "helpers/$h.json"
+  done
 fi
 
 [ "$COUNT" -gt 0 ] || fail "nothing to export"

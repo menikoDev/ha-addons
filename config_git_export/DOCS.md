@@ -9,7 +9,8 @@ repository, so the configuration can be read and reviewed on GitHub.
 - Has no access to the Supervisor API, the Home Assistant API, the host
   network or any ports.
 - Exports only `.yaml`, `.yml`, `.jinja`, `.jinja2`, `.j2` and `.md` files
-  from the names in `include`, up to 1 MB each. Symlinks and hidden files
+  from the names in `include`, up to 1 MB each, and `.js` and `.css` files
+  from `www` (not `www/community`, which belongs to HACS). Symlinks and hidden files
   are skipped.
 - Never exports, even when listed: `secrets.yaml`, `.storage`, `.cloud`,
   databases, logs, backups, `zigbee2mqtt`, `esphome`, `custom_components`,
@@ -26,6 +27,15 @@ domain in `config_entries` the add-on writes
 `token`, `secret`, `key`, `auth`, `cred`, `cookie`, `session`, `pin`,
 `otp` or `private` gets the value `REDACTED`. These files then go through
 the same secret checks as everything else.
+
+## Dashboards and helpers
+
+Dashboards and helpers made in the UI also live in `.storage`. With
+`dashboards` and `helpers` on, the add-on reads only the files of
+dashboards, their resources and helpers there, and writes
+`dashboards/<name>.json` and `helpers/<type>.json` with the same
+redaction. A dashboard can hold private things such as the home address,
+so keep the export repository private.
 
 ## Secret checks (every run, before anything is pushed)
 
@@ -60,4 +70,6 @@ exported and no network is used. Check the list, then set
 | `interval_minutes` | `60` | how often; `0` = once at start |
 | `dry_run` | `true` | list files only |
 | `include` | see config | files and folders to export |
+| `dashboards` | `true` | dashboards made in the UI and their resources |
+| `helpers` | `true` | helpers made in the UI |
 | `config_entries` | `adaptive_lighting`, `adaptive_light` | integration domains whose settings are exported |
